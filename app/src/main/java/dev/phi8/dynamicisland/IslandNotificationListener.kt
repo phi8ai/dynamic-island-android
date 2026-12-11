@@ -18,6 +18,7 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        refreshSessions()
         val n = sbn?.notification ?: return
         if (sbn.packageName == packageName) return
         val extras = n.extras
@@ -27,7 +28,7 @@ class IslandNotificationListener : NotificationListenerService() {
             .putExtra("message", if (text.isBlank()) title else "$title · $text"))
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) = refreshSessions()
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) { refreshSessions() }
 
     private fun refreshSessions() {
         try {
@@ -38,9 +39,9 @@ class IslandNotificationListener : NotificationListenerService() {
             sessions.forEach { controller ->
                 if (!callbacks.containsKey(controller)) {
                     val callback = object : MediaController.Callback() {
-                        override fun onMetadataChanged(metadata: MediaMetadata?) = publish(controller)
-                        override fun onPlaybackStateChanged(state: PlaybackState?) = publish(controller)
-                        override fun onSessionDestroyed() = refreshSessions()
+                        override fun onMetadataChanged(metadata: MediaMetadata?) { publish(controller) }
+                        override fun onPlaybackStateChanged(state: PlaybackState?) { publish(controller) }
+                        override fun onSessionDestroyed() { refreshSessions() }
                     }
                     callbacks[controller] = callback
                     controller.registerCallback(callback)
