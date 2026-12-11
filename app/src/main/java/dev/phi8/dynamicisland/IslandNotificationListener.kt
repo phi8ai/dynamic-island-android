@@ -1,8 +1,8 @@
 package dev.phi8.dynamicisland
 
 import android.content.Intent
+import android.media.MediaMetadata
 import android.media.session.MediaController
-import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -13,6 +13,7 @@ class IslandNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        instance = this
         refreshSessions()
     }
 
@@ -26,9 +27,7 @@ class IslandNotificationListener : NotificationListenerService() {
             .putExtra("message", if (text.isBlank()) title else "$title · $text"))
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        refreshSessions()
-    }
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) = refreshSessions()
 
     private fun refreshSessions() {
         try {
@@ -39,7 +38,7 @@ class IslandNotificationListener : NotificationListenerService() {
             sessions.forEach { controller ->
                 if (!callbacks.containsKey(controller)) {
                     val callback = object : MediaController.Callback() {
-                        override fun onMetadataChanged(metadata: android.media.MediaMetadata?) = publish(controller)
+                        override fun onMetadataChanged(metadata: MediaMetadata?) = publish(controller)
                         override fun onPlaybackStateChanged(state: PlaybackState?) = publish(controller)
                         override fun onSessionDestroyed() = refreshSessions()
                     }
@@ -49,12 +48,9 @@ class IslandNotificationListener : NotificationListenerService() {
             }
             callbacks.keys.filter { old -> sessions.none { it.sessionToken == old.sessionToken } }
                 .forEach { old -> callbacks.remove(old)?.let(old::unregisterCallback) }
-            if (chosen != null) publish(chosen) else publish(null)
-        } catch (_: SecurityException) {
-            publish(null)
-        } catch (_: IllegalStateException) {
-            publish(null)
-        }
+            publish(chosen)
+        } catch (_: SecurityException) { publish(null) }
+        catch (_: IllegalStateException) { publish(null) }
     }
 
     private fun publish(controller: MediaController?) {
@@ -62,19 +58,25 @@ class IslandNotificationListener : NotificationListenerService() {
         val state = controller?.playbackState?.state ?: PlaybackState.STATE_NONE
         val playing = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
         sendBroadcast(Intent(IslandService.ACTION_MUSIC).setPackage(packageName)
-            .putExtra("title", metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty())
-            .putExtra("artist", metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST).orEmpty())
-            .putExtra("album", metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM).orEmpty())
-            .putExtra("playing", playing)
-            .putExtra("available", controller != null))
+            .putExtra("title", metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty())
+            .putExtra("artist", metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty())
+            .putExtra("album", metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty())
+            .putExtra("playing", playing).putExtra("available", controller != null))
+    }
+
+    override fun onListenerDisconnected() {
+        callbacks.forEach { (controller, callback) -> controller.unregisterCallback(callback) }
+        callbacks.clear()
+        activeController = null
+        instance = null
+        publish(null)
+        super.onListenerDisconnected()
     }
 
     companion object {
         @Volatile private var instance: IslandNotificationListener? = null
-
         fun control(action: String) {
-            val service = instance ?: return
-            val controller = service.activeController ?: return
+            val controller = instance?.activeController ?: return
             try {
                 when (action) {
                     "play_pause" -> if (controller.playbackState?.state == PlaybackState.STATE_PLAYING)
@@ -84,14 +86,5 @@ class IslandNotificationListener : NotificationListenerService() {
                 }
             } catch (_: SecurityException) { }
         }
-    }
-
-    override fun onListenerConnectedCompat() { }
-    override fun onListenerDisconnected() {
-        callbacks.forEach { (controller, callback) -> controller.unregisterCallback(callback) }
-        callbacks.clear()
-        activeController = null
-        publish(null)
-        super.onListenerDisconnected()
     }
 }
