@@ -1,8 +1,10 @@
 package dev.phi8.dynamicisland
 
+import android.content.ComponentName
 import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -10,10 +12,20 @@ import android.service.notification.StatusBarNotification
 class IslandNotificationListener : NotificationListenerService() {
     private val callbacks = mutableMapOf<MediaController, MediaController.Callback>()
     private var activeController: MediaController? = null
+    private lateinit var sessionManager: MediaSessionManager
+
+    private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { refreshSessions() }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        sessionManager = getSystemService(MediaSessionManager::class.java)
+        try {
+            sessionManager.addOnActiveSessionsChangedListener(
+                sessionsChanged,
+                ComponentName(this, IslandNotificationListener::class.java)
+            )
+        } catch (_: SecurityException) { }
         refreshSessions()
     }
 
@@ -32,7 +44,9 @@ class IslandNotificationListener : NotificationListenerService() {
 
     private fun refreshSessions() {
         try {
-            val sessions = activeSessions.orEmpty()
+            val sessions = sessionManager.getActiveSessions(
+                ComponentName(this, IslandNotificationListener::class.java)
+            )
             val chosen = sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
                 ?: sessions.firstOrNull()
             activeController = chosen
@@ -66,6 +80,7 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        try { sessionManager.removeOnActiveSessionsChangedListener(sessionsChanged) } catch (_: Exception) { }
         callbacks.forEach { (controller, callback) -> controller.unregisterCallback(callback) }
         callbacks.clear()
         activeController = null
